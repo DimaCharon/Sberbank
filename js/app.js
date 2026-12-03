@@ -30,6 +30,41 @@
     if (!d) return '';
     return d.replace(/\B(?=(\d{3})+(?!\d))/g, NB);
   }
+  /* Редактор суммовых полей: одно нажатие ⌫ удаляет ровно одну цифру,
+     даже если «съеден» разделитель или суффикс ₽; каретка не прыгает. */
+  function bindSumInput(inp, cb, opts) {
+    const o = opts || {};
+    const suf = o.suffix === false ? '' : NB + '₽';
+    const max = o.max || 9;
+    const fmtD = d => d.replace(/\B(?=(\d{3})+(?!\d))/g, NB);
+    const write = (digits, db) => {
+      const val = digits ? fmtD(digits) + suf : '';
+      inp.value = val;
+      let pos = val.length;
+      if (db < digits.length) {
+        let cnt = 0; pos = 0;
+        while (pos < val.length && cnt < db) { if (val[pos] >= '0' && val[pos] <= '9') cnt++; pos++; }
+      }
+      try { inp.setSelectionRange(pos, pos); } catch (e) {}
+    };
+    inp._d = num(inp.value).slice(0, max);
+    inp.addEventListener('input', e => {
+      const it = e.inputType || '';
+      const back = it === 'deleteContentBackward', fwd = it === 'deleteContentForward';
+      const sel = inp.selectionStart == null ? inp.value.length : inp.selectionStart;
+      let digits = num(inp.value).slice(0, max);
+      let db = num(inp.value.slice(0, sel)).length;
+      const prev = inp._d || '';
+      if ((back || fwd) && digits === prev) {
+        const cut = back ? Math.max(0, db - 1) : Math.min(prev.length, db);
+        digits = prev.slice(0, cut) + prev.slice(cut + 1);
+        db = cut;
+      }
+      inp._d = digits;
+      write(digits, db);
+      cb && cb(digits);
+    });
+  }
 
   const MONTHS_PRE = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
   const dayKey = d => { const x = new Date(d), t = new Date(); t.setHours(0, 0, 0, 0); const y = new Date(x); y.setHours(0, 0, 0, 0); const k = Math.round((t - y) / 864e5); return k === 0 ? 'Сегодня' : k === 1 ? 'Вчера' : x.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }); };
@@ -550,14 +585,14 @@
             <span class="fcard__tx"><label>Откуда → куда</label><b>${esc(names[from]())}</b><i>→ ${esc(names[to]())} · ${rub(bals[to](), 2)}</i></span>
             <span class="fromsel"><i class="rsq" style="background:var(--surf3)">⇄</i></span>
           </div>
-          <div class="fcard"><label>Сколько</label><input id="ownSum" type="text" inputmode="decimal" placeholder="0 ₽" value="${esc(fmtInputSum(sumStr))}" autocomplete="off"></div>
+          <div class="fcard"><label>Сколько</label><input id="ownSum" type="text" inputmode="decimal" placeholder="0 ₽" value="${esc(fmtInputSum(sumStr) ? fmtInputSum(sumStr) + NB + '₽' : '')}" autocomplete="off"></div>
           <div class="chipsrow">${[1000, 5000, 10000, 15000].map(v => `<button class="chip" data-v="${v}" type="button">${v.toLocaleString('ru-RU')} ₽</button>`).join('')}</div>
         </div>
         <div class="sheet__foot"><button class="gbtn" id="ownGo" type="button">Перевести ${sumStr ? rub(parseSum(sumStr)) : '0 ₽'}</button></div>`);
       const p = S.panel, inp = $('#ownSum', p), btn = $('#ownGo', p);
-      const upd = () => { btn.textContent = 'Перевести ' + (sumStr ? rub(parseSum(sumStr)) : '0 ₽'); inp.value = fmtInputSum(sumStr); $$('.chip', p).forEach(c => c.classList.toggle('is-on', num(c.dataset.v) === num(sumStr) && !!sumStr)); };
-      inp.addEventListener('input', () => { sumStr = num(inp.value).slice(0, 9); upd(); });
-      $$('.chip', p).forEach(c => c.addEventListener('click', () => { sumStr = c.dataset.v; haptic(12); upd(); }));
+      const upd = () => { btn.textContent = 'Перевести ' + (sumStr ? rub(parseSum(sumStr)) : '0 ₽'); $$('.chip', p).forEach(c => c.classList.toggle('is-on', num(c.dataset.v) === num(sumStr) && !!sumStr)); };
+      bindSumInput(inp, d => { sumStr = d; upd(); });
+      $$('.chip', p).forEach(c => c.addEventListener('click', () => { sumStr = c.dataset.v; inp._d = sumStr; inp.value = fmtInputSum(sumStr) + NB + '₽'; haptic(12); upd(); }));
       $('#swap', p).addEventListener('click', () => { from = to; haptic(10); render(); });
       btn.addEventListener('click', () => {
         const v = parseSum(sumStr);
@@ -625,8 +660,8 @@
         refreshAva();
       } };
     inm.oninput = () => { inm.dataset.touched = '1'; refreshAva(); };
-    isum.oninput = () => { const c = isum.selectionStart, l = isum.value.length; isum.value = fmtInputSum(isum.value) ? fmtInputSum(isum.value) + NB + '₽' : ''; const d = isum.value.length - l; isum.setSelectionRange(c + d, c + d); $$('#trChips .chip').forEach(x => x.classList.toggle('is-on', num(x.dataset.v) === num(isum.value))); updBtn(); };
-    $$('#trChips .chip').forEach(c => c.onclick = () => { isum.value = fmtInputSum(c.dataset.v) + NB + '₽'; $$('#trChips .chip').forEach(x => x.classList.toggle('is-on', x === c)); haptic(12); updBtn(); });
+    bindSumInput(isum, () => { $$('#trChips .chip').forEach(x => x.classList.toggle('is-on', num(x.dataset.v) === num(isum.value))); updBtn(); });
+    $$('#trChips .chip').forEach(c => c.onclick = () => { isum.value = fmtInputSum(c.dataset.v) + NB + '₽'; isum._d = c.dataset.v; $$('#trChips .chip').forEach(x => x.classList.toggle('is-on', x === c)); haptic(12); updBtn(); });
     $('#trFrom').onclick = () => {
       const S = sheet({
         html: `<div class="sheet__t">Откуда</div><div class="sheet__body"><div class="slist">
@@ -705,8 +740,8 @@
     const names = () => topTo === 'acc' ? 'Платёжный счёт •• ' + state.acc.last4 : 'Накопительный счёт •• ' + state.sav.last4;
     $('#topToName').textContent = names();
     const upd = () => { const v = parseSum(isum.value); $('#topGo').textContent = 'Пополнить ' + (v ? rub(v) : '0 ₽'); };
-    isum.oninput = () => { const c = isum.selectionStart, l = isum.value.length; isum.value = fmtInputSum(isum.value) ? fmtInputSum(isum.value) + NB + '₽' : ''; const d = isum.value.length - l; isum.setSelectionRange(c + d, c + d); $$('#topChips .chip').forEach(x => x.classList.toggle('is-on', num(x.dataset.v) === num(isum.value))); upd(); };
-    $$('#topChips .chip').forEach(c => c.onclick = () => { isum.value = fmtInputSum(c.dataset.v) + NB + '₽'; $$('#topChips .chip').forEach(x => x.classList.toggle('is-on', x === c)); haptic(12); upd(); });
+    bindSumInput(isum, () => { $$('#topChips .chip').forEach(x => x.classList.toggle('is-on', num(x.dataset.v) === num(isum.value))); upd(); });
+    $$('#topChips .chip').forEach(c => c.onclick = () => { isum.value = fmtInputSum(c.dataset.v) + NB + '₽'; isum._d = c.dataset.v; $$('#topChips .chip').forEach(x => x.classList.toggle('is-on', x === c)); haptic(12); upd(); });
     $('#topTo').onclick = () => { topTo = topTo === 'acc' ? 'sav' : 'acc'; $('#topToName').textContent = names(); haptic(10); };
     $('#topGo').onclick = () => {
       const v = parseSum(isum.value);
@@ -729,49 +764,48 @@
   /* ───────── справка по операции ───────── */
   let lastCert = null;
   function stampSvg() {
-    return `<svg viewBox="0 0 120 120"><defs><path id="cp${stampN++}" d="M60,60 m-42,0 a42,42 0 1,1 84,0 a42,42 0 1,1 -84,0"/></defs>
-      <circle cx="60" cy="60" r="54" fill="none" stroke="#2b3a8f" stroke-width="2.4" opacity=".85"/>
-      <circle cx="60" cy="60" r="30" fill="none" stroke="#2b3a8f" stroke-width="1.6" opacity=".85"/>
-      <text fill="#2b3a8f" font-size="10" letter-spacing="1.4" opacity=".9"><textPath href="#cp${stampN - 1}">ЧАО «CHБАНК» · ЦЕНТР ЗАБОТЫ О КЛИЕНТАХ · </textPath></text>
-      <text x="60" y="57" text-anchor="middle" fill="#2b3a8f" font-size="14" font-weight="700">CH</text>
-      <text x="60" y="73" text-anchor="middle" fill="#2b3a8f" font-size="8">МОСКВА</text></svg>`;
+    const id = 'cp' + (stampN++);
+    return `<svg viewBox="0 0 130 130"><defs><path id="${id}" d="M65,65 m-46,0 a46,46 0 1,1 92,0 a46,46 0 1,1 -92,0"/></defs>
+      <circle cx="65" cy="65" r="60" fill="none" stroke="#2b6cb0" stroke-width="2.6" opacity=".9"/>
+      <circle cx="65" cy="65" r="34" fill="none" stroke="#2b6cb0" stroke-width="1.7" opacity=".9"/>
+      <text fill="#2b6cb0" font-size="9.6" letter-spacing="1.2" opacity=".95"><textPath href="#${id}">АКЦИОНЕРНОЕ ОБЩЕСТВО «CHБАНК» · УПРАВЛЕНИЕ БЭК-ОФИСА · </textPath></text>
+      <path d="M65 44l17 6v12c0 12-7 20-17 25-10-5-17-13-17-25V50z" fill="none" stroke="#2b6cb0" stroke-width="2.2" opacity=".9"/>
+      <text x="65" y="68" text-anchor="middle" fill="#2b6cb0" font-size="15" font-weight="700" font-family="Georgia,serif">Ch</text>
+      <text x="65" y="86" text-anchor="middle" fill="#2b6cb0" font-size="7.5" letter-spacing="1">г. Москва</text></svg>`;
   }
   let stampN = 0;
   function certText(t) {
-    return 'ChБанк · Справка по операции\n' + t.t + '\n' + signed(t.a) + '\n' + full(t.d) + '\nСтатус: ' + (t.st === 'decl' ? 'платёж отклонён' : 'платёж выполнен');
+    return 'ChБанк · Документ по операции\n' + t.t + '\n' + signed(t.a) + '\n' + full(t.d) + '\nСтатус: ' + (t.st === 'decl' ? 'платёж отклонён' : 'платёж выполнен');
   }
   function openCert(t) {
     const c = CAT[t.c] || CAT.shop;
     const auth = String(hash(t.t + t.d)).slice(0, 6);
     const u = state.user || { name: 'Клиент ChБанка' };
-    const out = t.a < 0;
+    const dt = new Date(t.d);
+    const dd = String(dt.getDate()).padStart(2, '0'), mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const opDate = dd + '.' + mm + '.' + dt.getFullYear() + ' ' + hhmm(t.d);
+    const now = new Date();
+    const outDate = String(now.getDate()).padStart(2, '0') + '.' + String(now.getMonth() + 1).padStart(2, '0') + '.' + now.getFullYear();
+    const amt = Math.abs(t.a).toFixed(2) + ' RUB';
     lastCert = t;
     $('#certPaper').innerHTML = `
       <div class="cert__head">
-        <span class="cert__logo"><i>Ch</i>CHБАНК</span>
-        <span class="cert__addr">ул. Пушкина, д. 10, Москва, 101000<br>+7 800 100-00-00 · www.chbank.ru</span>
+        <span class="cert__logo"><i>Ch</i></span>
+        <span class="cert__addr">АО «ЧБАНК»<br>УЛ. ПУШКИНА, Д. 10, МОСКВА, 101000, РОССИЯ<br>ТЕЛ.: +7 (800) 100-00-00, WWW.CHBANK.RU</span>
       </div>
-      <div class="cert__date">Сформировано в ChБанк Онлайн ${new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
-      <div class="cert__t">Справка по операции</div>
-      <p class="cert__p">ЧАО «ChБанк» сообщает, что указанная ниже операция ${out ? 'списания' : 'зачисления'} была совершена по платёжному счёту •• ${esc(state.acc.last4)}, держателем которого является ${esc(u.name)}.</p>
-      <div class="cert__grid">
-        <div><span>Описание</span><b>${esc(t.t)} · RUS</b></div>
-        <div><span>Статус операции</span><b>${t.st === 'decl' ? 'Платёж отклонён' : 'Платёж выполнен'}</b></div>
-        <div><span>Операция совершена</span><b>${esc(full(t.d))}</b></div>
-        <div><span>Тип операции</span><b>${esc(c.sub || t.s)}</b></div>
-        <div><span>Сумма в валюте счёта</span><b>${rub(Math.abs(t.a))}</b></div>
-        <div><span>Сумма в валюте операции</span><b>${rub(Math.abs(t.a))}</b></div>
-        <div><span>Код авторизации</span><b>${auth}</b></div>
-        <div><span>Комиссия</span><b>0 ₽</b></div>
+      <div class="cert__out">Исх. № КБ-${String(hash(t.t + t.d)).slice(0, 7)}<br>От ${outDate}</div>
+      <p class="cert__p"><b>АО «ChБанк»</b>, лицензия Банка России № 9876 (далее — «Банк») сообщает, что нижеуказанная операция была совершена по карте Банка № <b>220070**…**${esc(state.card.last4)}</b>, владельцем которой является <b>${esc(u.name)}</b>:</p>
+      <table class="cert__tab">
+        <thead><tr><th>Дата и время операции</th><th>Сумма в валюте карты</th><th>Сумма в валюте операции</th><th>Описание</th></tr></thead>
+        <tbody><tr><td>${opDate}</td><td>${amt}</td><td>${amt}</td><td>${esc(t.t)} · RUS</td></tr></tbody>
+      </table>
+      <div class="cert__rowline">Код авторизации: <b>${auth}</b> · Комиссия: <b>0 ₽</b> · Статус: <b>${t.st === 'decl' ? 'Платёж отклонён' : 'Платёж выполнен'}</b> · Тип: ${esc(c.sub || t.s)}</div>
+      <div class="cert__signrow">
+        <div class="cert__sl">С уважением,<br><b>Управляющий директор<br>Дивизиона «Забота о клиентах»</b></div>
+        <div class="cert__sc"><span class="cert__stamp">${stampSvg()}</span><svg viewBox="0 0 120 40" class="cert__sig"><path d="M6 28c14-18 20-20 24-16s-6 20 2 20 14-22 22-20 2 22 10 20 12-16 20-14 8 8 30 4" fill="none" stroke="#2b6cb0" stroke-width="2.2" stroke-linecap="round"/></svg></div>
+        <div class="cert__sr"><b>Charon</b></div>
       </div>
-      <div class="cert__sign">
-        <div class="cert__sigline">
-          <svg viewBox="0 0 120 40" class="cert__sig"><path d="M6 28c14-18 20-20 24-16s-6 20 2 20 14-22 22-20 2 22 10 20 12-16 20-14 8 8 30 4" fill="none" stroke="#2b3a8f" stroke-width="2.2" stroke-linecap="round"/></svg>
-          <span class="cert__stamp">${stampSvg()}</span>
-        </div>
-        <div class="cert__who">${esc(u.name)}<br>Управляющий директор Дивизиона «Забота о клиентах»</div>
-      </div>
-      <div class="cert__fn">¹ Документ сформирован электронно и не требует печати.<br>² По курсу банка на дату обработки операции. Данные демонстрационные.</div>`;
+      <div class="cert__fn">к/с 30101810445250000999 в Отделении 1 Главного управления Центрального банка Российской Федерации по Центральному федеральному округу г. Москва БИК 044525999<br>ИНН 7736999999 КПП 773601001<br>¹ Документ сформирован электронно и не требует печати. Данные демонстрационные.</div>`;
     const f = $('#fullCert');
     f.classList.remove('is-open'); void f.offsetWidth; f.classList.add('is-open');
     $('.cert__scroll', f).scrollTop = 0;
@@ -817,7 +851,7 @@
         </div>
       </div>
       <div class="sheet__foot" style="display:flex;gap:10px">
-        <button class="gbtn" id="rcCert" type="button" style="flex:1">Справка по операции</button>
+        <button class="gbtn" id="rcCert" type="button" style="flex:1">Документ по операции</button>
         <button class="dbtn" id="rcShare" type="button" style="flex:1">Поделиться</button>
       </div>`,
       onMount(S) {
@@ -857,9 +891,9 @@
         <div class="sheet__foot"><button class="gbtn" id="psGo" type="button">Оплатить ${sumStr ? rub(parseSum(sumStr)) : '0 ₽'}</button></div>`);
       const p = S.panel, isum = $('#psSum', p), btn = $('#psGo', p), ia = $('#psAcc', p);
       if (ia) ia.addEventListener('input', () => { acc = ia.value; if (needAcc && num(acc) && acc.length < 20) ia.value = fmtPhone(acc) || acc; });
-      const upd = () => { btn.textContent = 'Оплатить ' + (sumStr ? rub(parseSum(sumStr)) : '0 ₽'); isum.value = fmtInputSum(sumStr) ? fmtInputSum(sumStr) + NB + '₽' : ''; $$('.chip', p).forEach(c => c.classList.toggle('is-on', num(c.dataset.v) === num(sumStr) && !!sumStr)); };
-      isum.addEventListener('input', () => { sumStr = num(isum.value).slice(0, 9); upd(); });
-      $$('.chip', p).forEach(c => c.addEventListener('click', () => { sumStr = c.dataset.v; haptic(12); upd(); }));
+      const upd = () => { btn.textContent = 'Оплатить ' + (sumStr ? rub(parseSum(sumStr)) : '0 ₽'); $$('.chip', p).forEach(c => c.classList.toggle('is-on', num(c.dataset.v) === num(sumStr) && !!sumStr)); };
+      bindSumInput(isum, d => { sumStr = d; upd(); });
+      $$('.chip', p).forEach(c => c.addEventListener('click', () => { sumStr = c.dataset.v; isum._d = sumStr; isum.value = fmtInputSum(sumStr) + NB + '₽'; haptic(12); upd(); }));
       btn.addEventListener('click', () => {
         const v = parseSum(sumStr);
         if (!v) { toast('Укажите сумму', 'err'); return; }
@@ -1235,8 +1269,8 @@
         const isum = $('#crSum', S.panel), go = $('#crGo', S.panel);
         const fmt = v => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, NB);
         const upd = () => { const v = parseSum(isum.value); go.textContent = 'Получить ' + (v ? rub(v) : '0 ₽'); };
-        isum.addEventListener('input', () => { isum.value = fmt(num(isum.value).slice(0, 7)); $$('.chip', S.panel).forEach(x => x.classList.toggle('is-on', num(x.dataset.v) === num(isum.value))); upd(); });
-        $$('.chip', S.panel).forEach(c => c.addEventListener('click', () => { isum.value = fmt(c.dataset.v); $$('.chip', S.panel).forEach(x => x.classList.toggle('is-on', x === c)); haptic(10); upd(); }));
+        bindSumInput(isum, () => { $$('.chip', S.panel).forEach(x => x.classList.toggle('is-on', num(x.dataset.v) === num(isum.value))); upd(); }, { suffix: false, max: 7 });
+        $$('.chip', S.panel).forEach(c => c.addEventListener('click', () => { isum.value = fmt(c.dataset.v); isum._d = c.dataset.v; $$('.chip', S.panel).forEach(x => x.classList.toggle('is-on', x === c)); haptic(10); upd(); }));
         go.addEventListener('click', () => {
           const v = parseSum(isum.value);
           if (!v) { toast('Укажите сумму кредита', 'err'); haptic([16, 40, 16]); return; }
